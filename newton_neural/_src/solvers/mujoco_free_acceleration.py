@@ -59,7 +59,8 @@ class FreeAccelerationCallback:
 
     Reads ``free_acceleration`` on every call, so the caller may fill it inside a CUDA graph. Replaces the applied
     joint forces (``control.joint_f``) and body forces (``state.body_f``) of the robot, which a learned free
-    acceleration already accounts for.
+    acceleration already accounts for. Evaluates the actuator forces once more than the native step, so custom
+    actuator callbacks of the MuJoCo Warp model must return the same forces when called twice with the same state.
 
     Args:
         solver: MuJoCo Warp solver instance.
@@ -78,15 +79,14 @@ class FreeAccelerationCallback:
         worlds, columns = np.nonzero(robot)
         if len(columns) != len(dofs):
             raise ValueError("MuJoCo Warp does not simulate every joint of the robot, so it has no free acceleration")
-        # The inertia couples the degrees of freedom of a tree, so a tree that holds the robot must hold nothing else.
-        tree = np.asarray(solver.mj_model.dof_treeid)
-        for world in np.unique(worlds):
-            robot_trees = np.unique(tree[robot[world]])
-            if not robot[world][np.isin(tree, robot_trees)].all():
-                raise ValueError(
-                    "a kinematic tree of MuJoCo Warp holds the robot and other joints, so the free acceleration of the "
-                    "robot alone cannot be set"
-                )
+        # The inertia couples the degrees of freedom of a tree, so a tree that holds the robot must hold nothing else:
+        # in every world, each degree of freedom belongs to the robot exactly when the first of its tree does.
+        _, first, inverse = np.unique(np.asarray(solver.mj_model.dof_treeid), return_index=True, return_inverse=True)
+        if not np.array_equal(robot, robot[:, first[inverse]]):
+            raise ValueError(
+                "a kinematic tree of MuJoCo Warp holds the robot and other joints, so the free acceleration of the "
+                "robot alone cannot be set"
+            )
         device = solver.model.device
         self._world = wp.array(worlds, dtype=wp.int32, device=device)
         self._column = wp.array(columns, dtype=wp.int32, device=device)
