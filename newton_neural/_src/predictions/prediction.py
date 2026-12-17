@@ -110,7 +110,8 @@ class PredictionFreeMotion(PredictionBase):
         """Create a post-step source reading ``qacc_smooth`` from a single-substep MuJoCo Warp simulation.
 
         Makes the solver compute ``qacc_smooth``, which :class:`newton.solvers.SolverMuJoCo` skips by default from
-        Newton 1.9 on (``run_qacc_smooth=False``).
+        Newton 1.9 on (``run_qacc_smooth=False``), and then drops the simulation's recorded frame graphs
+        (:meth:`~newton_neural.data.SimulationBase.clear_graphs`), which skip it too.
 
         Raises:
             ValueError: If ``simulation.system`` is not fixed-base, ``substep_count != 1``, or the solver is not
@@ -157,8 +158,10 @@ def _mujoco_free_acceleration(simulation: SimulationBase) -> Callable[[], Tensor
         raise ValueError("MuJoCo Warp does not simulate every joint of the robot, so it has no free acceleration")
 
     # Newton 1.9 and later skip qacc_smooth unless the solver runs with run_qacc_smooth=True, which leaves it stale.
-    if hasattr(solver.mjw_model.opt, "run_qacc_smooth"):
+    # Frames recorded into CUDA graphs before skip it too, so they record again.
+    if not getattr(solver.mjw_model.opt, "run_qacc_smooth", True):
         solver.mjw_model.opt.run_qacc_smooth = True
+        simulation.clear_graphs()
     qacc_smooth = wp.to_torch(solver.mjw_data.qacc_smooth)  # [world_count, mujoco_dof_count]
     index = torch.as_tensor(robot_columns, dtype=torch.long, device=qacc_smooth.device)
     return lambda: qacc_smooth.gather(1, index)
